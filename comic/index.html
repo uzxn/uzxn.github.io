@@ -717,6 +717,7 @@
 
       clearAll();
       state.aid = aid;
+      syncUrl(aid);
       setPageInfo(0, 0);
       pageInfo.textContent = "加载中…";
 
@@ -767,6 +768,7 @@
 
     $("loadForm").addEventListener("submit", (e) => {
       e.preventDefault();
+      clearAutoParam();
       start();
     });
 
@@ -806,6 +808,52 @@
     });
 
     reader.addEventListener("scroll", schedulePageUpdate, { passive: true });
+
+    /* ================= URL 直达 ================= */
+    // 支持三种入口：
+    //   /comic/1224005     根目录 404.html 取回本页并写入，地址栏保持原样
+    //   /comic/#1224005    纯前端 hash
+    //   /comic/?id=1224005
+    function readAutoId() {
+      const p = location.pathname.match(/^\/comic\/(\d+)\/?$/);
+      if (p) return p[1];
+      let raw = location.hash ? location.hash.slice(1) : "";
+      if (!raw) raw = new URLSearchParams(location.search).get("id") || "";
+      try { raw = decodeURIComponent(raw); } catch (e) { }
+      return raw.trim();
+    }
+
+    function autoStartFromUrl(force) {
+      const raw = readAutoId();
+      if (!raw) return;
+      const m = raw.match(/^(\d+)$/) || raw.match(/(\d{2,})/);
+      if (!m) return;
+      const aid = parseInt(m[1], 10);
+      aidInput.value = m[1];
+      if (!force && state.aid === aid) return;
+      start();
+    }
+
+    // 已经在 /comic/<id> 深链里时，手动读别的 ID 就同步地址栏，刷新不会回到旧 ID
+    function syncUrl(aid) {
+      const p = location.pathname.match(/^\/comic\/(\d+)\/?$/);
+      if (!p || p[1] === String(aid)) return;
+      try { history.replaceState(null, "", "/comic/" + aid); } catch (e) { }
+    }
+
+    // 手动点「阅读」时清掉 hash / ?id= 入口参数，避免刷新又被旧 ID 拉回去
+    function clearAutoParam() {
+      if (!location.hash && !new URLSearchParams(location.search).has("id")) return;
+      try {
+        const url = new URL(location.href);
+        url.hash = "";
+        url.searchParams.delete("id");
+        history.replaceState(null, "", url.pathname + url.search);
+      } catch (e) { }
+    }
+
+    autoStartFromUrl(true);
+    window.addEventListener("hashchange", () => autoStartFromUrl(false));
   </script>
 </body>
 

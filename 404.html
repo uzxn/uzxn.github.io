@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>页面未找到</title>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      text-align: center;
+    }
+
+    main {
+      padding: 2rem;
+      max-width: 40rem;
+    }
+
+    h1 {
+      margin: 0 0 .5rem;
+      font-size: 3rem;
+    }
+
+    p {
+      margin: .5rem 0;
+      color: #666;
+    }
+
+    code {
+      padding: .1em .35em;
+      border-radius: 4px;
+      background: rgba(127, 127, 127, .15);
+      word-break: break-all;
+    }
+
+    a {
+      color: #06f;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      body {
+        background: #0a0a0b;
+        color: #e6e8eb;
+      }
+
+      p {
+        color: #9aa3b2;
+      }
+
+      a {
+        color: #6ea8fe;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <main id="app">
+    <h1>404</h1>
+    <p>页面不存在：<code id="path">/</code></p>
+    <p><a href="/">返回首页</a> · <a href="/comic/">打开 ComicReader</a></p>
+    <noscript>
+      <p>需要启用 JavaScript 才能打开 ComicReader。</p>
+    </noscript>
+  </main>
+  <script>
+    // GitHub Pages 对不存在的路径返回站点根目录的 404.html。
+    // /comic/<id> 在这里取回 comic/index.html 并写入当前文档：
+    // 地址栏保持 /comic/<id>，由 index.html 自己从 location.pathname 读出 ID。
+    (function () {
+      var base = "/comic/";
+      var path = location.pathname;
+      var pathEl = document.getElementById("path");
+      if (pathEl) pathEl.textContent = path;
+
+      if (path.indexOf(base) !== 0) return;
+
+      var slug = path.slice(base.length).replace(/^\/+|\/+$/g, "");
+      var m = slug.match(/^(\d+)$/);
+      if (!m) return;
+
+      var app = document.getElementById("app");
+      app.innerHTML =
+        "<p>正在打开 ComicReader…</p>" +
+        '<p><a href="/comic/">如果长时间没有反应，点这里</a></p>';
+
+      fetch(base + "index.html", { cache: "no-store" })
+        .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.text();
+        })
+        .then(function (html) {
+          document.open();
+          document.write(html);
+          document.close();
+        })
+        .catch(function () {
+          app.innerHTML =
+            "<h1>404</h1><p>加载 ComicReader 失败，请稍后重试。</p>" +
+            '<p><a href="/">返回首页</a> · <a href="/comic/">打开 ComicReader</a></p>';
+        });
+    })();
+  </script>
+</body>
+
+</html>
