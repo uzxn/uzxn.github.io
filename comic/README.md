@@ -219,6 +219,7 @@ const IMAGE_HOSTS = [
 ### 连续滚动（默认）
 
 - `#reader` 是滚动容器，`#pages` 最大宽度 860px 居中。
+- `#pages` 是纵向 flex，`gap: 8px`，页与页之间留一道间隔，图片不再上下紧贴；单页模式隐藏 `#pages`，不受影响。
 - 每页先渲染成正方形占位 `div`（`aspect-ratio: 1/1`），图片加载后改成真实宽高比。
 - 懒加载：`IntersectionObserver`，`rootMargin: "100% 0px"`，进入视口前后各一屏开始加载。
 - 页码：滚动时用 `requestAnimationFrame` 计算每页与视口的重叠面积，取最大的一页。
