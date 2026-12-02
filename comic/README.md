@@ -1,6 +1,6 @@
 # JM Reader 维护文档
 
-单文件静态漫画阅读器：输入章节图片 ID，连续滚动或单页阅读，自动还原 JM 的切片打乱图，页数来自官方 API，API 与图片域名都支持失败自动切换。
+单文件静态漫画阅读器：输入章节图片 ID 或漫画名，连续滚动或单页阅读，自动还原 JM 的切片打乱图，页数来自官方 API，API 与图片域名都支持失败自动切换。
 
 - 入口文件：`index.html`
 - 无构建、无后端、无框架（只引 Bootstrap 5 CSS）
@@ -11,12 +11,15 @@
 ## 1. 快速开始
 
 1. 打开 `index.html`（本地 `file://` 或任意静态托管均可）。
-2. 输入章节图片 ID，例如 `1224005`，点「阅读」。
+2. 输入章节图片 ID，例如 `1224005`，点「阅读」；或输入漫画名，点「阅读」搜索。
 3. 默认「连续滚动」；切到「单页」后底部出现上一页/下一页。
 
-输入框也接受：
-- 完整图片地址（正则提取 `/photos/<id>` 里的数字）
-- 含数字的任意文本（取第一段两位以上数字）
+输入框按内容分流：
+- **纯数字** → 当作章节图片 ID 直接阅读。
+- **含 `/photos/<id>` 或 `/album/<id>` 的链接** → 提取数字直接阅读。
+- **其他文本** → 走站内搜索，结果列表点击后进入阅读。
+
+> 搜索命中的是**作品 ID**。单章节作品的作品 ID 与图片 ID 相同，点开即可读；多章节作品（`/album/<id>` 下有多话）目前只会按作品 ID 去取图，可能只读到第一话或直接报错，尚未做章节选择。
 
 > 输入的是**章节图片 ID**，也就是 `/media/photos/<id>/` 里那串数字。单行本的作品 ID 通常等于它；多章节作品每一话有独立 ID，作品 ID 不能直接用。
 
@@ -31,6 +34,13 @@
 `/comic/1224005` 没有对应文件，GitHub Pages 会返回站点根目录的 `404.html`。该页面用 `fetch("/comic/index.html")` 取回阅读器，再用 `document.open()/write()/close()` 写入当前文档，所以地址栏保持 `/comic/1224005`，由 `index.html` 自己从 `location.pathname` 读出 ID 并调用 `start()`。
 
 > 代价：首次请求是 404，页面会多一次 `index.html` 请求，且依赖 `document.write`。要彻底消除 404 和这次额外请求，只能换支持 rewrite 的托管（Netlify / Cloudflare Pages / Vercel，配 `/* /comic/index.html 200`）。
+
+搜索同样可以直达、刷新和分享：
+
+- `https://uzxn.github.io/comic/?q=mana`
+- `https://uzxn.github.io/comic/?q=mana&p=2`（第 2 页结果）
+
+点结果进入阅读后地址变成 `/comic/<id>`；关闭搜索回到 `/comic/`，如果进入搜索前正在读某一本，则回到 `/comic/<id>`。
 
 ---
 
@@ -57,11 +67,12 @@ CSS 加载失败时退化为无样式页面，功能仍可用（折叠/按钮样
 ## 3. 整体结构
 
 ```
-顶部：ID 输入 / 视图选择 / 阅读按钮
+顶部：ID / 关键词输入 / 视图选择 / 阅读按钮
 中部：#reader
-        ├─ #pages    连续滚动：每页一个 .page 容器
-        └─ #single   单页：一个 <img> + 状态文字
-底部：页码 / 总页数（单页模式多两个按钮）
+        ├─ #pages        连续滚动：每页一个 .page 容器
+        ├─ #single       单页：一个 <img> + 状态文字
+        └─ #searchPanel  搜索：结果列表 + 翻页
+底部：页码 / 总页数（单页模式多两个按钮；搜索时显示「搜索」）
 ```
 
 两种视图共用同一份图片缓存，切换视图不会重新下载或重新解码。
@@ -85,6 +96,8 @@ CSS 加载失败时退化为无样式页面，功能仍可用（折叠/按钮样
 ---
 
 ## 4. 官方 API（取页数）
+
+搜索（按漫画名找车号）用的 `/search` 接口单独记在 [api-search.md](api-search.md)，签名/解密与本节的 `/chapter` 相同。
 
 ### 请求
 
@@ -297,6 +310,7 @@ const KEEP_AHEAD = 12;
 | `cur`          | 当前页                 |
 | `seq`          | 作品加载序号（防串台） |
 | `singleSeq`    | 单页渲染序号           |
+| `search`       | 搜索：`q` / `page` / `total` / `items` / `seq` / `scrollTop` / `cache` |
 
 ### 主要函数
 
@@ -306,7 +320,13 @@ const KEEP_AHEAD = 12;
 | `AES.decryptEcb(bytes, key)`    | AES-256-ECB 解密                  |
 | `getNum(aid, filename)`         | 计算切片数，0 表示不还原          |
 | `decodeToCanvas(img, num)`      | 切片倒序还原                      |
-| `fetchChapterImages(aid)`       | 调官方 API、解密、返回 images     |
+| `fetchApi(buildPath)`           | 域名轮换 + token + 超时 + 解密，返回 JSON |
+| `fetchChapterImages(aid)`       | 调 `/chapter`，返回 images        |
+| `searchComics(q, page)`         | 调 `/search`，返回原始数据        |
+| `runSearch(q, page)`            | 搜索入口：缓存 / 渲染 / URL 同步  |
+| `openAid(id)`                   | 点搜索结果进入阅读                |
+| `closeSearch(opts)`             | 关闭面板，恢复滚动位置与 URL      |
+| `readSearchState()`             | 从 `?q=&p=` 读初始搜索状态        |
 | `loadImageWithHosts(aid, name)` | 图片域名轮询                      |
 | `getPageImage(page)`            | 取图（缓存 / 下载 / 解码 / blob） |
 | `loadPage(page, block)`         | 滚动模式渲染单页                  |
@@ -329,6 +349,9 @@ const KEEP_AHEAD = 12;
 8. **WebP 0.95 有损**：文字漫画基本无损，但不等于原图。
 9. **Bootstrap CDN 依赖**：加载失败会失去样式（功能不受影响）。
 10. **单页模式没有滚轮翻页**：只能点底部按钮。
+11. **搜索只有站内范围**：固定 `main_tag=0`、`o=mr`，没有分类/排序筛选；结果不显示封面（接口 `image` 为空）。
+12. **搜索结果上限 10000 条**：`total` 封顶，对应最多 125 页。
+13. **搜索缓存只在内存**：`Map` 上限 30 页，刷新即失；打开结果后没有「返回上一页结果」，输入框已被结果 ID 覆盖，需要重新输入关键词（命中内存缓存则秒开）。
 
 ---
 
@@ -392,6 +415,12 @@ APP_TOKEN_SECRET = "185Hcomic3PAPP7R"
 | 屏蔽首个 API 域名 | 自动切到下一个域名，仍能取到页数     |
 | 屏蔽首个图片域名  | 自动切到下一个域名，图片仍能加载     |
 | 输入非法 ID       | 不发起请求，输入框保持焦点           |
+| 输入 `mana`       | 面板显示「共 264 条」，每页 80 条，可翻页 |
+| 点击搜索结果      | 地址变 `/comic/<id>`，输入框变 ID，开始加载 |
+| `?q=mana&p=2`     | 直接打开第 2 页结果，上一页可点      |
+| 搜索后关闭        | 回到 `/comic/`（或进入搜索前的 `/comic/<id>`） |
+| 搜索无结果        | 提示「没有找到」，不报错也不显示翻页 |
+| 搜索输入法回车    | 组合输入期间不触发搜索               |
 
 ---
 

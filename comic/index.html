@@ -100,6 +100,96 @@
     #pageInfo {
       font-variant-numeric: tabular-nums;
     }
+
+    /* ===== 搜索结果面板 ===== */
+    #searchPanel {
+      display: none;
+      width: 100%;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 12px 24px;
+    }
+
+    body.view-search #searchPanel {
+      display: block;
+    }
+
+    body.view-search #pages,
+    body.view-search #single {
+      display: none;
+    }
+
+    .search-head {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 0;
+      background: #0a0a0b;
+      border-bottom: 1px solid #1c1f24;
+    }
+
+    .search-head .search-title {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .search-item {
+      display: block;
+      width: 100%;
+      padding: 10px 4px;
+      border: 0;
+      border-bottom: 1px solid #1c1f24;
+      background: transparent;
+      color: inherit;
+      text-align: left;
+      font: inherit;
+    }
+
+    .search-item:hover,
+    .search-item:focus-visible {
+      background: #14161a;
+      outline: none;
+    }
+
+    .search-item .si-title {
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .search-item .si-meta {
+      margin-top: 2px;
+      font-size: 12px;
+      color: #9aa3b2;
+    }
+
+    .search-empty,
+    .search-error {
+      padding: 24px 4px;
+      color: #9aa3b2;
+      font-size: 14px;
+    }
+
+    .search-pager {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 14px 0 0;
+    }
+
+    body.view-search .search-pager.show {
+      display: flex;
+    }
   </style>
 </head>
 
@@ -112,9 +202,9 @@
 
   <div class="container-fluid py-2 border-bottom border-secondary-subtle">
     <form id="loadForm" class="row g-2 align-items-center">
-      <div class="col">
-        <input id="aid" class="form-control" type="text" inputmode="numeric" autocomplete="off"
-          placeholder="作品 ID，例如 1224005" />
+      <div class="col-12 col-sm">
+        <input id="aid" class="form-control" type="text" inputmode="search" autocomplete="off"
+          placeholder="作品 ID 或漫画名" />
       </div>
       <div class="col-auto">
         <select id="viewSelect" class="form-select w-auto" aria-label="视图模式">
@@ -123,7 +213,7 @@
         </select>
       </div>
       <div class="col-auto">
-        <button class="btn btn-primary" type="submit">阅读</button>
+        <button class="btn btn-primary" type="submit">Go!</button>
       </div>
     </form>
   </div>
@@ -133,6 +223,18 @@
     <div id="single">
       <img id="singleImg" alt="" />
       <div id="singleMsg"></div>
+    </div>
+    <div id="searchPanel" aria-label="搜索结果">
+      <div class="search-head">
+        <span id="searchTitle" class="search-title small text-secondary">搜索中…</span>
+        <button id="searchClose" class="btn btn-outline-light btn-sm" type="button">关闭</button>
+      </div>
+      <div id="searchList"></div>
+      <div id="searchPager" class="search-pager">
+        <button id="searchPrev" class="btn btn-outline-light btn-sm" type="button">上一页</button>
+        <span id="searchPageInfo" class="small text-secondary"></span>
+        <button id="searchNext" class="btn btn-outline-light btn-sm" type="button">下一页</button>
+      </div>
     </div>
   </main>
 
@@ -355,7 +457,7 @@
     const API_VERSION = "2.1.13";
     let apiHost = null;
 
-    async function fetchChapterImages(aid) {
+    async function fetchApi(buildPath) {
       let lastError = null;
       const hosts = apiHost ? [apiHost, ...API_HOSTS.filter((h) => h !== apiHost)] : API_HOSTS;
       for (const host of hosts) {
@@ -365,7 +467,7 @@
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 8000);
           try {
-            const res = await fetch(host + "/chapter?id=" + aid + "&v=" + ts, {
+            const res = await fetch(host + buildPath(ts), {
               signal: controller.signal,
               headers: { token, tokenparam: ts + "," + API_VERSION },
             });
@@ -375,10 +477,8 @@
             const bin = Uint8Array.from(atob(json.data), (c) => c.charCodeAt(0));
             const key = new TextEncoder().encode(md5(String(ts) + API_TOKEN_SECRET));
             const plain = AES.decryptEcb(bin, key);
-            const obj = JSON.parse(new TextDecoder().decode(plain));
-            if (!Array.isArray(obj.images) || !obj.images.length) throw new Error("images 为空");
             apiHost = host;
-            return obj.images;
+            return JSON.parse(new TextDecoder().decode(plain));
           } finally {
             clearTimeout(timer);
           }
@@ -387,6 +487,12 @@
         }
       }
       throw lastError || new Error("API 不可用");
+    }
+
+    async function fetchChapterImages(aid) {
+      const obj = await fetchApi((ts) => "/chapter?id=" + aid + "&v=" + ts);
+      if (!Array.isArray(obj.images) || !obj.images.length) throw new Error("images 为空");
+      return obj.images;
     }
 
     /* ================= 元素 & 状态 ================= */
@@ -400,6 +506,12 @@
     const nextBtn = $("nextBtn");
     const singleImg = $("singleImg");
     const singleMsg = $("singleMsg");
+    const searchList = $("searchList");
+    const searchTitle = $("searchTitle");
+    const searchPageInfo = $("searchPageInfo");
+    const searchPager = $("searchPager");
+    const searchPrev = $("searchPrev");
+    const searchNext = $("searchNext");
 
     const state = {
       aid: 0,
@@ -413,6 +525,15 @@
       cur: 0,
       seq: 0,
       singleSeq: 0,
+      search: {
+        q: "",
+        page: 1,
+        total: 0,
+        items: [],
+        seq: 0,
+        scrollTop: 0,
+        cache: new Map(), // "q|page" -> { total, items }
+      },
     };
 
     const pad5 = (n) => String(n).padStart(5, "0");
@@ -473,10 +594,11 @@
     function updateFooter() {
       const isPage = state.mode === "page";
       const total = state.images ? state.images.length : 0;
-      prevBtn.classList.toggle("d-none", !isPage);
-      nextBtn.classList.toggle("d-none", !isPage);
-      prevBtn.disabled = !isPage || state.cur <= 1;
-      nextBtn.disabled = !isPage || !total || state.cur >= total;
+      const searching = document.body.classList.contains("view-search");
+      prevBtn.classList.toggle("d-none", !isPage || searching);
+      nextBtn.classList.toggle("d-none", !isPage || searching);
+      prevBtn.disabled = !isPage || searching || state.cur <= 1;
+      nextBtn.disabled = !isPage || searching || !total || state.cur >= total;
     }
 
     function applyMode() {
@@ -707,7 +829,7 @@
       }
     }
 
-    async function start() {
+    async function start(fromSearch) {
       const text = String(aidInput.value || "").trim();
       const m = text.match(/\/photos\/(\d+)/i) || text.match(/^(\d+)$/) || text.match(/(\d{2,})/);
       if (!m) {
@@ -720,6 +842,10 @@
 
       clearAll();
       state.aid = aid;
+      // 从搜索结果进入时，地址栏直接变成 /comic/<id>，刷新/分享都指向这本
+      if (fromSearch) {
+        try { history.replaceState(null, "", "/comic/" + aid); } catch (e) { }
+      }
       syncUrl(aid);
       setPageInfo(0, 0);
       pageInfo.textContent = "加载中…";
@@ -769,10 +895,29 @@
       updateFooter();
     }
 
+    // 输入法回车确认时不要触发提交
+    let composing = false;
+    aidInput.addEventListener("compositionstart", () => { composing = true; });
+    aidInput.addEventListener("compositionend", () => { composing = false; });
+
     $("loadForm").addEventListener("submit", (e) => {
       e.preventDefault();
+      if (composing) return;
+      const raw = String(aidInput.value || "").trim();
+      if (!raw) {
+        aidInput.focus();
+        return;
+      }
+      // 纯数字或详情页链接按「阅读」处理，其余当关键词搜索
+      const isAid = /^\d+$/.test(raw) || /\/(?:photos|album)\/\d+/i.test(raw);
+      if (!isAid) {
+        runSearch(raw, 1);
+        return;
+      }
+      const wasSearch = searchViewOpen();
+      if (wasSearch) closeSearch({ restoreUrl: false });
       clearAutoParam();
-      start();
+      start(wasSearch);
     });
 
     // 视图切换：连续滚动 / 单页
@@ -844,19 +989,215 @@
       try { history.replaceState(null, "", "/comic/" + aid); } catch (e) { }
     }
 
-    // 手动点「阅读」时清掉 hash / ?id= 入口参数，避免刷新又被旧 ID 拉回去
+    // 手动点「阅读」时清掉 hash / ?id= / ?q= 入口参数，避免刷新又被旧状态拉回去
     function clearAutoParam() {
-      if (!location.hash && !new URLSearchParams(location.search).has("id")) return;
+      const sp = new URLSearchParams(location.search);
+      if (!location.hash && !sp.has("id") && !sp.has("q")) return;
       try {
         const url = new URL(location.href);
         url.hash = "";
         url.searchParams.delete("id");
+        url.searchParams.delete("q");
+        url.searchParams.delete("p");
         history.replaceState(null, "", url.pathname + url.search);
       } catch (e) { }
     }
 
-    autoStartFromUrl(true);
-    window.addEventListener("hashchange", () => autoStartFromUrl(false));
+    /* ================= 搜索（按漫画名） ================= */
+    const SEARCH_PAGE_SIZE = 80;
+
+    function searchViewOpen() {
+      return document.body.classList.contains("view-search");
+    }
+
+    // /comic/?q=mana&p=2
+    function readSearchState() {
+      const sp = new URLSearchParams(location.search);
+      const q = (sp.get("q") || "").trim();
+      if (!q) return null;
+      const page = Math.max(1, parseInt(sp.get("p") || "1", 10) || 1);
+      return { q, page };
+    }
+
+    function openSearchView() {
+      if (!searchViewOpen()) {
+        state.search.scrollTop = reader.scrollTop;
+        document.body.classList.add("view-search");
+      }
+      pageInfo.textContent = "搜索";
+      updateFooter();
+    }
+
+    function closeSearch(opts) {
+      if (!searchViewOpen()) return;
+      const o = opts || {};
+      state.search.seq++; // 丢弃在途请求的结果
+      document.body.classList.remove("view-search");
+      const top = state.search.scrollTop || 0;
+      requestAnimationFrame(() => {
+        reader.scrollTop = top;
+      });
+      if (o.restoreUrl !== false) {
+        try {
+          history.replaceState(null, "", state.aid ? "/comic/" + state.aid : "/comic/");
+        } catch (e) { }
+      }
+      if (state.images) setPageInfo(state.cur, state.images.length);
+      else setPageInfo(0, 0);
+      updateFooter();
+    }
+
+    function syncSearchUrl(q, page) {
+      try {
+        const qs = "?q=" + encodeURIComponent(q) + (page > 1 ? "&p=" + page : "");
+        history.replaceState(null, "", "/comic/" + qs);
+      } catch (e) { }
+    }
+
+    function searchComics(q, page) {
+      return fetchApi(
+        () =>
+          "/search?main_tag=0&search_query=" +
+          encodeURIComponent(q) +
+          "&page=" +
+          page +
+          "&o=mr&t=a"
+      );
+    }
+
+    function normalizeSearch(obj) {
+      let items = Array.isArray(obj.content) ? obj.content.slice() : [];
+      let total = parseInt(obj.total, 10) || 0;
+      // 搜到车号时服务端只给 redirect_aid，包成一条结果
+      if (obj.redirect_aid && !items.length) {
+        items = [{ id: String(obj.redirect_aid), name: "车号 " + obj.redirect_aid, author: "" }];
+        total = 1;
+      }
+      return { total, items };
+    }
+
+    function setSearchMessage(text, cls) {
+      searchList.replaceChildren();
+      const box = document.createElement("div");
+      box.className = cls || "search-empty";
+      box.textContent = text;
+      searchList.appendChild(box);
+    }
+
+    function renderSearchItems(items) {
+      searchList.replaceChildren();
+      for (const it of items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "search-item";
+        btn.dataset.aid = String(it.id);
+
+        const title = document.createElement("div");
+        title.className = "si-title";
+        title.textContent = it.name || "（无标题）";
+        btn.appendChild(title);
+
+        const meta = document.createElement("div");
+        meta.className = "si-meta";
+        const parts = ["#" + it.id];
+        if (it.author) parts.push(it.author);
+        const cat = it.category && it.category.title;
+        if (cat) parts.push(cat);
+        meta.textContent = parts.join(" · ");
+        btn.appendChild(meta);
+
+        btn.addEventListener("click", () => openAid(String(it.id)));
+        searchList.appendChild(btn);
+      }
+    }
+
+    function renderSearchResults(q, data, page) {
+      const pageCount = Math.max(1, Math.ceil(data.total / SEARCH_PAGE_SIZE));
+      searchTitle.textContent = "「" + q + "」共 " + data.total + " 条";
+      searchPageInfo.textContent = "第 " + page + "/" + pageCount + " 页";
+      searchPrev.disabled = page <= 1;
+      searchNext.disabled = page >= pageCount;
+      searchPager.classList.toggle("show", pageCount > 1);
+      if (!data.items.length) {
+        setSearchMessage("没有找到「" + q + "」，换个关键词试试。");
+        return;
+      }
+      renderSearchItems(data.items);
+    }
+
+    async function runSearch(rawQuery, page) {
+      const q = String(rawQuery || "").trim();
+      if (!q) {
+        aidInput.focus();
+        return;
+      }
+      page = Math.max(1, parseInt(page, 10) || 1);
+      state.search.q = q;
+      state.search.page = page;
+      openSearchView();
+      searchTitle.textContent = "「" + q + "」搜索中…";
+      searchPager.classList.remove("show");
+      setSearchMessage("搜索中…");
+      const seq = ++state.search.seq;
+
+      const key = q + "|" + page;
+      let data = state.search.cache.get(key);
+      if (!data) {
+        try {
+          data = normalizeSearch(await searchComics(q, page));
+          state.search.cache.set(key, data);
+          if (state.search.cache.size > 30) {
+            state.search.cache.delete(state.search.cache.keys().next().value);
+          }
+        } catch (e) {
+          if (seq !== state.search.seq) return;
+          searchTitle.textContent = "「" + q + "」搜索失败";
+          setSearchMessage("搜索失败，请检查网络后重试。", "search-error");
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "btn btn-outline-light btn-sm mt-2";
+          retry.textContent = "重试";
+          retry.addEventListener("click", () => runSearch(q, page));
+          searchList.appendChild(retry);
+          return;
+        }
+      }
+      if (seq !== state.search.seq) return;
+
+      state.search.total = data.total;
+      state.search.items = data.items;
+      renderSearchResults(q, data, page);
+      syncSearchUrl(q, page);
+    }
+
+    function openAid(aidText) {
+      aidInput.value = aidText;
+      closeSearch({ restoreUrl: false });
+      start(true);
+    }
+
+    searchPrev.addEventListener("click", () => {
+      if (state.search.page > 1) runSearch(state.search.q, state.search.page - 1);
+    });
+    searchNext.addEventListener("click", () => {
+      const pageCount = Math.max(1, Math.ceil(state.search.total / SEARCH_PAGE_SIZE));
+      if (state.search.page < pageCount) runSearch(state.search.q, state.search.page + 1);
+    });
+    $("searchClose").addEventListener("click", () => closeSearch());
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && searchViewOpen()) closeSearch();
+    });
+
+    const initialSearch = readSearchState();
+    if (initialSearch) {
+      aidInput.value = initialSearch.q;
+      runSearch(initialSearch.q, initialSearch.page);
+    } else {
+      autoStartFromUrl(true);
+    }
+    window.addEventListener("hashchange", () => {
+      if (!searchViewOpen()) autoStartFromUrl(false);
+    });
   </script>
 </body>
 
