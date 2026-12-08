@@ -1,10 +1,10 @@
 # JM Reader 维护文档
 
-单文件静态漫画阅读器：输入章节图片 ID 或漫画名，连续滚动或单页阅读，自动还原 JM 的切片打乱图，页数来自官方 API，API 与图片域名都支持失败自动切换。
+单文件静态漫画阅读器：输入章节图片 ID 或漫画名，连续滚动或单页阅读，自动还原 JM 的切片打乱图，页数来自官方 API，API 与图片域名都支持失败自动切换，可导出 ZIP / PDF。
 
 - 入口文件：`index.html`
-- 无构建、无后端、无框架（只引 Bootstrap 5 CSS）
-- 目标浏览器：现代 Chromium / Edge（用到 `IntersectionObserver`、`AbortController`、`canvas.toBlob("image/webp")`、`URL.createObjectURL`）
+- 无构建、无后端、无框架（只引 Bootstrap 5 CSS；ZIP / PDF 都是手写的，不引第三方库）
+- 目标浏览器：现代 Chromium / Edge（用到 `IntersectionObserver`、`AbortController`、`canvas.toBlob("image/webp")`、`URL.createObjectURL`、`createImageBitmap`、`CompressionStream`；`showSaveFilePicker` 有则流式写盘，没有就退回内存分片）
 
 ---
 
@@ -12,7 +12,7 @@
 
 1. 打开 `index.html`（本地 `file://` 或任意静态托管均可）。
 2. 输入章节图片 ID，例如 `1224005`，点「阅读」；或输入漫画名，点「阅读」搜索。
-3. 默认「连续滚动」；切到「单页」后底部出现上一页/下一页。
+3. 默认「滚动」（连续滚动）；切到「单页」后底部出现上一页/下一页。
 
 输入框按内容分流：
 - **纯数字** → 当作章节图片 ID 直接阅读。
@@ -68,11 +68,13 @@ CSS 加载失败时退化为无样式页面，功能仍可用（折叠/按钮样
 
 ```
 顶部：ID / 关键词输入 / 视图选择 / 阅读按钮
+导航：标题 + ZIP / PDF 导出按钮（无图时禁用）
 中部：#reader
         ├─ #pages        连续滚动：每页一个 .page 容器
         ├─ #single       单页：一个 <img> + 状态文字
         └─ #searchPanel  搜索：结果列表 + 翻页
-底部：页码 / 总页数（单页模式多两个按钮；搜索时显示「搜索」）
+底部：#exportBar  导出进度 + 取消（仅在导出时出现）
+      #prevBtn / 页码 / #nextBtn
 ```
 
 两种视图共用同一份图片缓存，切换视图不会重新下载或重新解码。
@@ -102,7 +104,7 @@ CSS 加载失败时退化为无样式页面，功能仍可用（折叠/按钮样
 ### 请求
 
 ```
-GET https://www.cdnbtd.cc/chapter?id=<photo_id>&v=<unix_ts>
+GET https://www.cdnutc.club/chapter?id=<photo_id>&v=<unix_ts>
 headers:
   token:      md5(<unix_ts> + "185Hcomic3PAPP7R")
   tokenparam: "<unix_ts>,2.1.13"
@@ -152,16 +154,17 @@ const API_VERSION = "2.1.13";
 
 ```js
 const API_HOSTS = [
-  "https://www.cdnbtd.cc",
   "https://www.cdnutc.cc",
   "https://www.cdngwc.net",
   "https://www.cdngwc.club",
+  "https://www.cdnutc.club", // /search 可用，/chapter 返回空 images
 ];
 ```
 
-- 按顺序尝试，单域名 8 秒超时（`AbortController`）。
+- 按顺序尝试，单域名 8 秒超时（`AbortController`）；5xx / 网络错误同域名先自动重试一次。
+- `/chapter` 返回的 `images` 为空也视为该域名失败，继续换下一个（有的镜像就是 200 + 空列表）。
 - 成功后记住 `apiHost`，下次优先使用（只在当前页面会话内，不持久化）。
-- 全部失败：页面显示「获取页数失败」，不会退回逐页探测。
+- 全部失败：页面显示统一失败卡片，可点「重试」。
 
 ---
 
@@ -209,13 +212,14 @@ for (let i = 0; i < num; i++) {
 
 ```js
 const IMAGE_HOSTS = [
-  "https://cdn-msp3.jmapiproxy1.cc/media/photos/",
-  "https://cdn-msp2.jmapiproxy1.cc/media/photos/",
-  "https://cdn-msp.jmapiproxy3.cc/media/photos/",
-  "https://cdn-msp.jmapiproxy1.cc/media/photos/",
-  "https://cdn-msp2.jmdanjonproxy.vip/media/photos/",
-  "https://cdn-msp12.jmdanjonproxy.xyz/media/photos/",
+  "https://cdn-msp.jmdanjonproxy.vip/media/photos/",
   "https://cdn-msp3.jmapiproxy3.cc/media/photos/",
+  "https://cdn-msp.jmdanjonproxy.xyz/media/photos/",
+  "https://cdn-msp.jmapiproxy3.cc/media/photos/",
+  "https://cdn-msp2.jmapiproxy1.cc/media/photos/",
+  "https://cdn-msp12.jmdanjonproxy.xyz/media/photos/",
+  "https://cdn-msp3.jmdanjonproxy.vip/media/photos/",
+  "https://cdn-msp3.jmapiproxy1.cc/media/photos/",
 ];
 ```
 
@@ -250,6 +254,15 @@ const IMAGE_HOSTS = [
 - 滚动 → 单页：取当前可见页，显示它。
 - 单页 → 滚动：滚到当前页位置，并主动加载当前页 ±1；同时清掉 `#singleImg` 的 `src` 释放隐藏位图。
 
+### 加载与失败
+
+- 取页数失败：读区显示统一失败卡片（一句话说明 + 建议操作 + 重试），滚动和单页模式共用，重试直接重跑 `start()`。
+- 单张图失败：该页占位里显示紧凑卡片「第 N 页没加载出来」+ 建议 + 重试，只重载这一页。
+- 单页模式失败：`#single` 上覆盖同样的紧凑卡片，底部翻页仍可用，可以直接翻走。
+- 搜索失败 / 无结果：复用同一个组件（`compact`），失败给「重试」，无结果只给一句说明和建议。
+- 5xx 和网络错误会在同一域名自动重试一次（间隔 600ms），偶发失败通常不会露出来。
+- 超时：API 单域名 8 秒，图片 10 秒。
+
 ---
 
 ## 8. 缓存与内存
@@ -270,39 +283,110 @@ state.imageLoading // page -> Promise，防并发重复加载
 
 ```js
 const CACHE_MAX_PAGES = 30;
-const CACHE_MAX_BYTES = 64 * 1024 * 1024;
-const KEEP_BACK = 8;
-const KEEP_AHEAD = 12;
+const CACHE_MAX_PIXELS = 48e6; // ≈192MB RGBA
+const KEEP_BACK = 5;
+const KEEP_AHEAD = 7;
 ```
+
+先纠正一个直觉：**吃内存的不是 blob，是解码后的位图。**
+
+- 一页 webp blob 只有 150–600 KB，30 页加起来不到 10 MB；
+- 同样一页解码成位图是 `w * h * 4` 字节，800×1200 就是 3.8 MB，30 页 115 MB。
+
+所以这里按 **页数 + 像素总量** 双阈值，不再按字节。页数只为控 DOM 节点，像素才代表真实内存。
 
 `maybeEvict()`：
 
-- 保留窗口：`cur - 8` ~ `cur + 12`。
-- 不淘汰：当前页、正在加载的页。
-- 只有超过 30 页或 64 MB 才淘汰。
-- 淘汰顺序：离当前页最远的优先。
+- 淘汰排序键：`(窗口外 ? 0 : 1e6) + 离当前页的距离`，降序取最远的先丢。
+- 窗口外（`cur-5` ~ `cur+7`）永远优先；窗口内实在超预算时也会被丢，否则预算形同虚设。
+- 不淘汰：当前页、`state.visible` 里的页、正在加载的页。**这一条是安全底线**——被淘汰的 `<img>` 会从 DOM 移除，而 IntersectionObserver 不会因为「空壳又需要图」而重触发，结果是永久空白方块。
 - 淘汰动作：先 `block.replaceChildren()` 移除 `<img>`，再 `revokeObjectURL`，最后删缓存项。
 
 触发点：每页加载完成、当前页变化、单页加载完成、视图切换。
 
 ### 已知边界
 
-- 保留窗口内的页即使总量超过 64 MB 也不会被淘汰。
-- 64 MB 只统计 blob，不统计浏览器里已解码的位图；DOM 中的图片数量由缓存页数间接限制。
+- 48M 像素 ≈ 192MB 解码内存，低端机可以把 `CACHE_MAX_PIXELS` 降到 `30e6`。
+- 像素按 `w * h` 估，不含浏览器自己的解码缓存和图层开销。
 - 快速长距离滚动时，中间页可能没有进入过视口而保持占位，滚回去才会加载。
 
 ---
 
-## 9. 状态与函数索引
+## 9. 导出（ZIP / PDF）
+
+顶部右上两个按钮，取到图片列表后才可用。ZIP 存图，PDF 归档。
+
+### 为什么要独立管线
+
+不能复用 `getPageImage()`：
+
+1. `CACHE_MAX_PAGES = 30` 装不下一整章；
+2. 更致命的是 `maybeEvict()` 会 `revokeObjectURL`。导出跑到一半时滚动触发了淘汰，手里的 blob URL 当场失效，导出静默失败。
+
+所以导出走独立管线：`fetch` 原始字节 → `createImageBitmap` → 还原 → 编码，全程不写 `state.imageCache`、不建常驻 `<img>`。
+
+`ImageBitmap` 是唯一能确定性释放解码内存的对象（`close()` 立刻归还），`<img>` 只能等 GC。
+
+### 内存纪律
+
+- 并发 2（`EXPORT_CONCURRENCY`），峰值只有两页位图；
+- 每页 `bmp.close()`，canvas 用完 `width = height = 0`；
+- 取消或失败时，在途页的 canvas 一并释放；
+- 桌面用 `showSaveFilePicker()` + `createWritable()` 边生成边落盘，内存 O(1)；不支持的环境退回内存分片 + `a.download`。
+
+### ZIP
+
+只做 STORE，不做 deflate——webp/jpeg 本身已是压缩数据，deflate 收益接近 0。
+
+- 手写约 90 行：CRC32 查表、本地头、中央目录、EOCD，不引 fflate / JSZip。
+- 文件名 `00001.webp`，扩展名按实际 MIME 决定。
+- `getNum() === 0` 的页（旧作品不打乱）**直接写原始字节，零损失**；打乱的页必须还原后重编码 webp 0.95。
+
+实测 31 页作品 `1224005`：31 个条目，`unzip -t` 无错，17.5 MB，约 25 秒。
+
+### PDF
+
+手写 PDF 容器，不引 jsPDF / pdf-lib。图片对象直接塞字节，不经过额外编码库。
+
+| 页类型 | 滤镜 | 色彩空间 | 说明 |
+| --- | --- | --- | --- |
+| 近似灰度 | `/FlateDecode` | `/DeviceGray` | 原始像素 + zlib，**无损** |
+| 彩色 | `/DCTDecode` | `/DeviceRGB` | `toBlob("image/jpeg", 0.92)` 字节直通 |
+
+- 灰度判定：逐像素看 `|r-g| + |g-b| <= 16`，全过即灰度。漫画绝大多数是灰度，这部分拿到无损；彩页自动退回 JPEG，避免 Flate 把单页撑到 3 MB。
+- **为什么不全用 JPEG**：JPEG 是 8×8 DCT 块编码，漫画的网点（screentone）是高频信号，会糊成灰块或起摩尔纹，线条边缘还有振铃。q=0.92 在照片上看不出，在漫画上看得出。
+- 页宽统一映射到 600pt，高度按图片比例算，阅读器「适合宽度」时每页缩放比一致。
+- 对象号固定：1 Catalog、2 Pages，第 i 页从 `3+(i-1)*3` 开始。所以 `/Pages` 的 `/Kids` 能在写第一页之前就定好。
+
+实测同一作品：31 页、96 个对象，xref 偏移全部可解析、每个 `/Length` 与流实际长度逐一吻合，27.1 MB，约 28 秒。其中 22 页灰度走 Flate，9 页彩色走 JPEG。
+
+比 ZIP 大是正常的：灰度 Flate 无损，一般比 webp 0.95 再大 30–60%；彩页 JPEG 又叠一次有损。
+
+### 失败与取消
+
+- 单页失败在 `fetchBlob` 内部换域名重试，仍失败就**整体中止**并指出页码。不做跳过——缺页比失败更难发现。
+- 取消 / 中途切换作品：`AbortController` 贯穿全管线，写了一半的文件走 `sink.abort()` 丢弃。
+- 进度条显示「已完成/总页数 · 已写体积」，随时可取消。
+
+### 文件名
+
+`<aid>_<标题>_<页数>p.zip`。标题里的 `\ / : * ? " < > |` 和控制字符替换为空格，截断到 40 字。
+
+---
+
+## 10. 状态与函数索引
 
 ### `state`
 
 | 字段           | 说明                   |
 | -------------- | ---------------------- |
 | `aid`          | 当前章节图片 ID        |
+| `title`        | 章节标题（导出文件命名用） |
 | `images`       | API 返回的文件名数组   |
+| `exporting`    | 是否正在导出（禁用按钮） |
 | `mode`         | `scroll` / `page`      |
 | `blocks`       | `.page` DOM 数组       |
+| `visible`      | 与视口相交的页码 `Set` |
 | `imageCache`   | 图片缓存               |
 | `imageLoading` | 加载中的 Promise       |
 | `meta`         | 页码 → 宽高            |
@@ -321,41 +405,55 @@ const KEEP_AHEAD = 12;
 | `getNum(aid, filename)`         | 计算切片数，0 表示不还原          |
 | `decodeToCanvas(img, num)`      | 切片倒序还原                      |
 | `fetchApi(buildPath)`           | 域名轮换 + token + 超时 + 解密，返回 JSON |
-| `fetchChapterImages(aid)`       | 调 `/chapter`，返回 images        |
+| `classifyError(e)`              | 异常 → 一句话说明 / 建议操作     |
+| `renderFailure(opts)`           | 统一失败卡片：screen / compact / inline |
+| `showReaderFailure(e)`          | 整屏失败 + 重试                   |
+| `showSingleFailure(page)`       | 单页失败卡片                      |
+| `fetchChapter(aid)`             | 调 `/chapter`，返回整个对象（含 `name`） |
 | `searchComics(q, page)`         | 调 `/search`，返回原始数据        |
 | `runSearch(q, page)`            | 搜索入口：缓存 / 渲染 / URL 同步  |
 | `openAid(id)`                   | 点搜索结果进入阅读                |
 | `closeSearch(opts)`             | 关闭面板，恢复滚动位置与 URL      |
 | `readSearchState()`             | 从 `?q=&p=` 读初始搜索状态        |
-| `loadImageWithHosts(aid, name)` | 图片域名轮询                      |
+| `tryImageHosts(load)`           | 图片域名轮换，成功后记住域名      |
+| `loadImageWithHosts(aid, name)` | 阅读用：取 `<img>`                |
+| `loadImageBlob(aid, name, sig)` | 导出用：取原始字节                |
 | `getPageImage(page)`            | 取图（缓存 / 下载 / 解码 / blob） |
 | `loadPage(page, block)`         | 滚动模式渲染单页                  |
 | `showSingle(page)`              | 单页模式渲染                      |
-| `maybeEvict()`                  | 缓存淘汰                          |
+| `maybeEvict()`                  | 缓存淘汰（按页数 + 像素）         |
 | `updateCurrentPage()`           | 可见面积最大页作为当前页          |
 | `start()`                       | 阅读入口                          |
+| `exportChapter(kind)`           | 导出入口：`zip` / `pdf`           |
+| `exportPageBlob(...)`           | 导出 ZIP 的一页                   |
+| `exportPageCanvas(...)`         | 导出 PDF 的一页（返回 canvas）    |
+| `runPages({...})`               | 保序 + 并发的取图循环             |
+| `openSink(...)`                 | 文件流 / 内存分片两种写入目标     |
+| `encodeImageStream(canvas)`     | 灰度 → Flate，彩色 → JPEG         |
 
 ---
 
-## 10. 已知限制
+## 11. 已知限制
 
 1. **依赖 JM 的私有 API**：`APP_VERSION`、`APP_TOKEN_SECRET`、加密方式、`/chapter` 路径都可能随 App 更新变化。
 2. **镜像域名写死**：失效需要手动更新 `API_HOSTS` / `IMAGE_HOSTS`。
 3. **`scramble_id` 是近似值**：无法从浏览器读取真实值，旧作品按 `220980` 处理；如果 JM 调整规则，图片会还原错误。
 4. **强依赖 CORS**：API 和图片 CDN 都必须允许跨域；新域名不支持 CORS 时页面无法工作。
 5. **无持久化**：刷新后输入、视图、分流记忆全部重置（图片/API 域名只记在内存）。
-6. **无导出/下载**：blob 只在内存里。
-7. **无 RTL / 双页模式**：只有连续滚动和单页两种视图。
-8. **WebP 0.95 有损**：文字漫画基本无损，但不等于原图。
-9. **Bootstrap CDN 依赖**：加载失败会失去样式（功能不受影响）。
-10. **单页模式没有滚轮翻页**：只能点底部按钮。
-11. **搜索只有站内范围**：固定 `main_tag=0`、`o=mr`，没有分类/排序筛选；结果不显示封面（接口 `image` 为空）。
-12. **搜索结果上限 10000 条**：`total` 封顶，对应最多 125 页。
-13. **搜索缓存只在内存**：`Map` 上限 30 页，刷新即失；打开结果后没有「返回上一页结果」，输入框已被结果 ID 覆盖，需要重新输入关键词（命中内存缓存则秒开）。
+6. **导出要重新下载**：不复用阅读缓存（会被淘汰掉），长章节要走一遍完整流量。
+7. **打乱的页导出必然二次有损**：只能还原后重编码，未打乱的页才能原样输出。
+8. **PDF 不承诺打印质量**：800px 宽的图铺满 A4 只有 97 DPI，源图就那么大。
+9. **无 RTL / 双页模式**：只有连续滚动和单页两种视图。
+10. **WebP 0.95 有损**：文字漫画基本无损，但不等于原图。
+11. **Bootstrap CDN 依赖**：加载失败会失去样式（功能不受影响）。
+12. **单页模式没有滚轮翻页**：只能点底部按钮。
+13. **搜索只有站内范围**：固定 `main_tag=0`、`o=mr`，没有分类/排序筛选；结果不显示封面（接口 `image` 为空）。
+14. **搜索结果上限 10000 条**：`total` 封顶，对应最多 125 页。
+15. **搜索缓存只在内存**：`Map` 上限 30 页，刷新即失；打开结果后没有「返回上一页结果」，输入框已被结果 ID 覆盖，需要重新输入关键词（命中内存缓存则秒开）。
 
 ---
 
-## 11. 维护指南
+## 12. 维护指南
 
 ### 换 API 域名
 
@@ -394,13 +492,13 @@ APP_TOKEN_SECRET = "185Hcomic3PAPP7R"
 
 ### 调试
 
-- 控制台看 `state` 不方便（都在闭包里），可在关键函数临时 `console.log`。
+- `state`、`exportChapter`、`openSink` 都是顶层声明，DevTools 控制台可直接读写：`state.imageCache.size`、`exportChapter("zip")`。
 - Network 面板过滤 `chapter` 可看 API 请求头/响应；`media/photos` 可看图片域名。
 - 图片花屏/错位：先确认 `aid`、`num`、文件名是否正确，再用单独的 Python 脚本按同样算法解一遍对比。
 
 ---
 
-## 12. 测试清单
+## 13. 测试清单
 
 | 用例              | 预期                                 |
 | ----------------- | ------------------------------------ |
@@ -415,16 +513,26 @@ APP_TOKEN_SECRET = "185Hcomic3PAPP7R"
 | 屏蔽首个 API 域名 | 自动切到下一个域名，仍能取到页数     |
 | 屏蔽首个图片域名  | 自动切到下一个域名，图片仍能加载     |
 | 输入非法 ID       | 不发起请求，输入框保持焦点           |
-| 输入 `mana`       | 面板显示「共 264 条」，每页 80 条，可翻页 |
+| 输入 `mana`       | 面板显示「共 264 条」，每页 40 条，可翻页 |
 | 点击搜索结果      | 地址变 `/comic/<id>`，输入框变 ID，开始加载 |
 | `?q=mana&p=2`     | 直接打开第 2 页结果，上一页可点      |
 | 搜索后关闭        | 回到 `/comic/`（或进入搜索前的 `/comic/<id>`） |
 | 搜索无结果        | 提示「没有找到」，不报错也不显示翻页 |
 | 搜索输入法回车    | 组合输入期间不触发搜索               |
+| 屏蔽全部 API 域名 | 读区出现失败卡片，重试可用，页码显示「加载失败」 |
+| 屏蔽全部图片域名  | 每页显示「第 N 页没加载出来」+ 重试   |
+| 单页模式图片失败  | 居中失败卡片，上一页/下一页仍可用     |
+| 导出 ZIP          | 解压后 31 个 `0000N.webp`，`unzip -t` 无错 |
+| 导出 PDF          | 31 页，灰度页 `/FlateDecode`，彩页 `/DCTDecode` |
+| 导出中途取消      | 进度条显示「已取消」，不留残文件      |
+| 导出时切换作品    | 导出自动中止并提示，新作品正常加载    |
+| 无图片时          | ZIP / PDF 按钮禁用                    |
+| 搜索时屏蔽 API    | 「搜索失败」卡片 + 重试              |
+| 5xx / 网络抖动    | 同域名自动重试一次，不出现失败卡片    |
 
 ---
 
-## 13. 安全与合规
+## 14. 安全与合规
 
 - 这是第三方阅读器，内容来自外部站点；请自行确认使用场景与当地法规。
 - `APP_TOKEN_SECRET` 是客户端公开常量，不是服务端密钥；不要把它当成安全边界。

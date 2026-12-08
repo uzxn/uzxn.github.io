@@ -7,7 +7,7 @@
 ## 1. 请求
 
 ```
-GET https://www.cdnbtd.cc/search?main_tag=0&search_query=<关键词>&page=1&o=mr&t=a
+GET https://www.cdnutc.club/search?main_tag=0&search_query=<关键词>&page=1&o=mr&t=a
 headers:
   token:       md5(<unix_ts> + "185Hcomic3PAPP7R")
   tokenparam:  "<unix_ts>,2.1.13"
@@ -41,7 +41,7 @@ import base64, hashlib, json, time, urllib.parse, urllib.request
 from Crypto.Cipher import AES
 
 SECRET = "185Hcomic3PAPP7R"
-HOST = "https://www.cdnbtd.cc"
+HOST = "https://www.cdnutc.club"
 UA = ("Mozilla/5.0 (Linux; Android 9) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/91.0.4472.114 Mobile Safari/537.36")
 
@@ -102,7 +102,7 @@ print(page["total"], len(page["content"]))
 ```
 
 - `content[].id` 就是本项目的 `aid`（车号），可以直接 `start(id)`。
-- 分页大小 80，页数 `ceil(total / 80)`。
+- 接口分页大小 80，页数 `ceil(total / 80)`；阅读器界面每页 40，按全局下标拼接。
 - `total` 实测是整数，但 `jmcomic` 源码注释提示历史上出现过 `null`，取值时做兜底。
 - `search_type` 回显搜索范围：`site` / `work` / `author` / `tag` / `character`，和 `main_tag` 0–4 一一对应。
 - `y`、`m` 目前恒为 0，未使用；`description`、`category_sub.title` 可能为 `null`；`update_at` 是 unix 秒，`adddate` 是 `YYYY-MM-DD`。
@@ -144,12 +144,14 @@ if data.get("redirect_aid"):
 
 | 域名 | `/search` |
 | --- | --- |
-| `www.cdnbtd.cc` | 200 |
+| `www.cdnutc.club` | 200 |
 | `www.cdnutc.cc` | 200 |
 | `www.cdngwc.net` | 200 |
 | `www.cdngwc.club` | 200 |
 | `www.cdngwc.cc` | 404（不在列表里，别加） |
 | `www.cdnhjk.net` | 200，但明显慢（3.8s） |
+
+`www.cdnutc.club` 的 `/search` 正常，但 `/chapter` 对任何作品都返回空 `images`，所以在 `API_HOSTS` 里排最后，只当兜底。
 
 沿用 `apiHost` 记忆逻辑即可，不必为搜索单独维护一份域名。
 
@@ -220,7 +222,9 @@ https://18comic.vip/search/photos?main_tag=0&search_query=mana&page=1&o=mr&t=a
 
 结果渲染成列表（标题两行截断 + `#id · 作者 · 分类`），全部走 `textContent`，不拼 HTML。没有封面，因为接口 `image` 是空串。
 
-分页固定 80/页，只做上一页/下一页；结果按 `q|page` 缓存在内存 `Map` 里，上限 30 页。
+失败和无结果复用阅读器的 `renderFailure()`（`compact` 变体）：失败带「重试」，无结果只给建议；`classifyError()` 统一把超时 / 403 / 5xx / 解析失败翻译成同一套文案。
+
+分页固定 40/页，只做上一页/下一页；接口每页 80 条，界面页按全局下标拼接。结果按 `q|apiPage` 缓存在内存 `Map` 里，上限 30 页。
 
 URL：
 
