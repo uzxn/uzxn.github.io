@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="light">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>C++ 在线运行</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+
+<body class="bg-body-tertiary">
+  <main class="container py-4">
+
+    <h1 class="h5 mb-1">C++ 在线运行</h1>
+    <p class="text-secondary small mb-3">GCC 9.2.0 编译命令：<code id="flags"></code></p>
+
+    <div class="row g-3">
+      <div class="col-lg-7">
+        <div class="card h-100">
+          <div class="card-body d-flex flex-column">
+            <div class="d-flex align-items-center gap-2 mb-1">
+              <label for="code" class="form-label small text-secondary mb-0">源代码</label>
+              <input id="file-code" type="file" class="form-control form-control-sm ms-auto" style="max-width:13rem"
+                accept=".cpp,.cc,.cxx,.c,.h,.txt">
+            </div>
+            <textarea id="code" class="form-control font-monospace flex-grow-1 mb-3" spellcheck="false"
+              style="min-height:22rem;font-size:.9rem">#include &lt;bits/stdc++.h&gt;
+using namespace std;
+using ll = long long;
+
+int main(void) {
+    ios::sync_with_stdio(0);
+    cin.tie(nullptr);
+
+    ll a, b;
+    cin &gt;&gt; a &gt;&gt; b;
+    cout &lt;&lt; a + b &lt;&lt; '\n';
+
+    return 0;
+}</textarea>
+            <div class="d-flex align-items-center gap-2 mb-1">
+              <label for="in" class="form-label small text-secondary mb-0">标准输入</label>
+              <input id="file-in" type="file" class="form-control form-control-sm ms-auto" style="max-width:13rem"
+                accept=".txt,.in,.out,.ans">
+            </div>
+            <textarea id="in" class="form-control font-monospace" spellcheck="false" rows="8"
+              style="font-size:.9rem">2 3</textarea>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-5">
+        <div class="card h-100">
+          <div class="card-body d-flex flex-column">
+            <div class="d-flex align-items-center gap-2 mb-3">
+              <button id="run" class="btn btn-primary btn-sm px-3">运行</button>
+              <span id="badge" class="badge text-bg-secondary">就绪</span>
+              <span id="meta" class="text-secondary small font-monospace ms-auto"></span>
+            </div>
+
+            <div id="res" class="flex-grow-1">
+              <div class="mb-2" hidden>
+                <div class="small text-secondary mb-1">stdout</div>
+                <pre id="out" class="bg-body-tertiary border rounded-3 p-2 mb-0 small font-monospace"
+                  style="white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto"></pre>
+              </div>
+              <div class="mb-2" hidden>
+                <div class="small text-secondary mb-1">stderr</div>
+                <pre id="err"
+                  class="bg-danger-subtle border border-danger-subtle rounded-3 p-2 mb-0 small font-monospace"
+                  style="white-space:pre-wrap;word-break:break-word;max-height:14rem;overflow:auto"></pre>
+              </div>
+              <div class="mb-2" hidden>
+                <div class="small text-secondary mb-1">编译输出</div>
+                <pre id="ce"
+                  class="bg-warning-subtle border border-warning-subtle rounded-3 p-2 mb-0 small font-monospace"
+                  style="white-space:pre-wrap;word-break:break-word;max-height:20rem;overflow:auto"></pre>
+              </div>
+            </div>
+
+            <p class="text-secondary small mb-0 mt-3"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 运行</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const API = "https://ce.judge0.com/submissions?base64_encoded=true&wait=true";
+    const FLAGS = "-Wall -Wextra -Wconversion -static -DONLINE_JUDGE -O2 -std=c++2a";
+    const $ = id => document.getElementById(id);
+    const b64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+    const ub64 = s => s ? new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))) : "";
+
+    $("flags").textContent = "g++ " + FLAGS;
+
+    const load = (src, dst) => $(src).onchange = async e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      $(dst).value = (await f.text()).replace(/\r\n?/g, "\n");
+      e.target.value = "";
+    };
+
+    load("file-code", "code");
+    load("file-in", "in");
+
+    const show = (k, t) => {
+      if (!t) return;
+      $(k).textContent = t;
+      $(k).parentElement.hidden = false;
+    };
+
+    const badge = (t, c) => {
+      $("badge").textContent = t;
+      $("badge").className = "badge text-bg-" + c;
+    };
+
+    async function run() {
+      const btn = $("run");
+      btn.disabled = true;
+      badge("运行中", "secondary");
+      $("meta").textContent = "";
+      [...$("res").children].forEach(el => el.hidden = true);
+
+      try {
+        const res = await fetch(API, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_code: b64($("code").value),
+            language_id: 54,
+            stdin: b64($("in").value),
+            compiler_options: FLAGS,
+            cpu_time_limit: 5,
+            memory_limit: 262144
+          })
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const d = await res.json();
+        const id = d.status.id;
+        badge(d.status.description, id === 3 ? "success" : id === 5 ? "warning" : "danger");
+        $("meta").textContent = d.time ? d.time + " s | " + (d.memory / 1024).toFixed(1) + " MB" : "";
+        show("out", ub64(d.stdout));
+        show("err", ub64(d.stderr));
+        show("ce", ub64(d.compile_output));
+      } catch (e) {
+        badge("请求失败", "danger");
+        show("ce", e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    $("run").onclick = run;
+    document.onkeydown = e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); }
+    };
+  </script>
+</body>
+
+</html>
