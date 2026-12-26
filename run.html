@@ -87,7 +87,7 @@ int main(void) {
 
   <script>
     const API = "https://ce.judge0.com/submissions?base64_encoded=true&wait=true";
-    const FLAGS = "-Wall -Wextra -Wconversion -static -DONLINE_JUDGE -O2 -std=c++2a";
+    const FLAGS = "-Wall -Wextra -Wpedantic -static -DONLINE_JUDGE -O2 -std=c++2a";
     const $ = id => document.getElementById(id);
     const b64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
     const ub64 = s => s ? new TextDecoder().decode(Uint8Array.from(atob(s), c => c.charCodeAt(0))) : "";
