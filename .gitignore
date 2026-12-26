@@ -1,0 +1,50 @@
+# ===== 静态 HTML 站点 =====
+# 仓库直接部署静态页面，不要忽略 .html / .css / .js / 404.html / .nojekyll / CNAME / BingSiteAuth.xml
+
+# ===== 操作系统 =====
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ===== 编辑器 / IDE =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.code-workspace
+
+# ===== 依赖与构建产物（后续加工具链时用） =====
+node_modules/
+dist/
+build/
+out/
+.cache/
+.parcel-cache/
+.vite/
+.turbo/
+coverage/
+
+# ===== 日志 =====
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ===== 环境变量与本地配置 =====
+.env
+.env.*
+!.env.example
+*.local
+
+# ===== 临时文件 / 备份 =====
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+
+# ===== 本地工具数据 =====
+.workbuddy/

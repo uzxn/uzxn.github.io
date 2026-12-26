@@ -226,23 +226,28 @@ https://18comic.vip/search/photos?main_tag=0&search_query=mana&page=1&o=mr&t=a
 
 分页固定 40/页，只做上一页/下一页；接口每页 80 条，界面页按全局下标拼接。结果按 `q|apiPage` 缓存在内存 `Map` 里，上限 30 页。
 
-URL：
+URL（统一走 `syncUrl()`，全是 `replaceState`）：
 
-- 搜索后 `history.replaceState` 到 `/comic/?q=<关键词>`，第 2 页起带 `&p=n`。
-- 点结果时调 `start(true)`，内部 `replaceState` 到 `/comic/<id>`，地址栏始终是「正在看的东西」。
-- 关闭面板回到 `/comic/`；如果进入搜索前正在读某一本，回到 `/comic/<id>`。
+- 提交搜索或翻页时**立刻**同步 `/comic/?q=<关键词>`，第 2 页起带 `&p=n`，第 1 页省略 `p`；搜索失败、无结果也保留，刷新可重试。
+- 点结果时 `closeSearch({ restoreUrl: false })` 后 `start()` 立刻把地址写成 `/comic/<id>`。
+- 关闭面板回到上次阅读的 `/comic/<id>`；没读过则回 `/comic/`（刷新直接打开搜索时没有“上一本”，关闭也回 `/comic/`）。
+- 旧入口 `/comic/#<id>`、`/comic/?id=<id>` 解析后都会立即规范化为 `/comic/<id>`；空 `q`、无效参数会被清掉。
+- 当前页码、滚动位置、视图模式不写入 URL。
 
 对应实现（`comic/index.html`）：
 
 | 函数 | 作用 |
 | --- | --- |
 | `fetchApi(buildPath)` | 域名轮换、token、8 秒超时、解密，返回 JSON |
+| `parseAid(raw)` | 从输入/URL 提取作品 ID |
+| `parseUrlState()` | 解析地址栏：`?q=` 优先，其次路径/hash/`?id=` |
+| `syncUrl(target)` | 唯一 URL 写入出口，`replaceState` |
 | `fetchChapterImages(aid)` | `/chapter` → `images` |
 | `searchComics(q, page)` | `/search` → 原始 JSON |
 | `normalizeSearch(obj)` | 处理 `total` 为 null 和 `redirect_aid` |
-| `runSearch(q, page)` | 缓存 / 渲染 / URL 同步，`seq` 防串台 |
-| `openAid(id)` | 点结果：写输入框、关面板、`start(true)` |
-| `closeSearch(opts)` | 关面板、恢复滚动、还原 URL |
+| `runSearch(q, page)` | 进入即同步搜索 URL；缓存 / 渲染，`seq` 防串台 |
+| `openAid(id)` | 点结果：写输入框、关面板、`start()` |
+| `closeSearch(opts)` | 关面板、恢复滚动、回写阅读/首页 URL |
 
 搜索结果全部走 `textContent`，不拼 HTML，标题里的 `<`、引号都会原样显示。
 

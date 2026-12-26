@@ -23,24 +23,27 @@
 
 > 输入的是**章节图片 ID**，也就是 `/media/photos/<id>/` 里那串数字。单行本的作品 ID 通常等于它；多章节作品每一话有独立 ID，作品 ID 不能直接用。
 
-### URL 直达
+### URL 同步与直达
 
-除了手动输入，也可以用 URL 直接打开并自动开始阅读，效果等同于在输入框里输入 ID 再点「阅读」：
+地址栏始终对应页面当前状态，只有三种规范形态：
 
-- `https://uzxn.github.io/comic/1224005`（地址栏保持原样）
-- `https://uzxn.github.io/comic/#1224005`
-- `https://uzxn.github.io/comic/?id=1224005`
+| 状态 | URL |
+| --- | --- |
+| 空白首页 | `/comic/` |
+| 阅读 | `/comic/<图片 ID>`，例如 `/comic/1224005` |
+| 搜索 | `/comic/?q=<关键词>`，第 2 页起追加 `&p=n`，如 `?q=mana&p=2` |
+
+- 手动输入 ID、点搜索结果、深链打开：请求发出前就把地址写成 `/comic/<id>`，刷新/分享都指向同一本；加载失败也保留该地址，刷新或重试仍针对同一本。
+- 提交搜索或翻页：立刻写成 `?q=<词>`（第 1 页省略 `p`）；搜索失败、无结果也保留，刷新可重试；`p` 超出末页时按实际末页修正。
+- 关闭搜索：回到进入搜索前的阅读地址，之前没读过则回 `/comic/`。刷新直接打开搜索时没有“上一本”，关闭回 `/comic/`。
+- 旧入口 `/comic/<id>/`、`/comic/#<id>`、`/comic/?id=<id>` 仍可用，解析后立刻规范化为 `/comic/<id>`。
+- 空 `q`、无效 `id`、多余的 `q` / `p` / hash 会被清掉；无有效内容时回到 `/comic/`。
+- 当前页码、滚动位置、滚动/单页视图、导出状态不写入 URL，刷新不还原。
+- 所有写入都走 `history.replaceState`，不增加历史记录；浏览器后退会离开站点，不能回退阅读/搜索状态。
 
 `/comic/1224005` 没有对应文件，GitHub Pages 会返回站点根目录的 `404.html`。该页面用 `fetch("/comic/index.html")` 取回阅读器，再用 `document.open()/write()/close()` 写入当前文档，所以地址栏保持 `/comic/1224005`，由 `index.html` 自己从 `location.pathname` 读出 ID 并调用 `start()`。
 
-> 代价：首次请求是 404，页面会多一次 `index.html` 请求，且依赖 `document.write`。要彻底消除 404 和这次额外请求，只能换支持 rewrite 的托管（Netlify / Cloudflare Pages / Vercel，配 `/* /comic/index.html 200`）。
-
-搜索同样可以直达、刷新和分享：
-
-- `https://uzxn.github.io/comic/?q=mana`
-- `https://uzxn.github.io/comic/?q=mana&p=2`（第 2 页结果）
-
-点结果进入阅读后地址变成 `/comic/<id>`；关闭搜索回到 `/comic/`，如果进入搜索前正在读某一本，则回到 `/comic/<id>`。
+> 代价：首次请求是 404，页面会多一次 `index.html` 请求，且依赖 `document.write`。要彻底消除 404 和这次额外请求，只能换支持 rewrite 的托管（Netlify / Cloudflare Pages / Vercel，配 `/* /comic/index.html 200`）。本地静态服务器没有 rewrite 时刷新 `/comic/<id>` 会 404，测试请走 GitHub Pages 或加本地 404 回退。
 
 ---
 
@@ -410,11 +413,14 @@ const KEEP_AHEAD = 7;
 | `showReaderFailure(e)`          | 整屏失败 + 重试                   |
 | `showSingleFailure(page)`       | 单页失败卡片                      |
 | `fetchChapter(aid)`             | 调 `/chapter`，返回整个对象（含 `name`） |
+| `parseAid(raw)`                 | 从输入/URL 提取作品 ID              |
+| `parseUrlState()`               | 解析地址栏：`?q=` 优先，其次路径/hash/`?id=` |
+| `canonicalUrl(target)`          | 生成规范 URL（首页/阅读/搜索）      |
+| `syncUrl(target)`               | 唯一 URL 写入出口，`replaceState`   |
 | `searchComics(q, page)`         | 调 `/search`，返回原始数据        |
-| `runSearch(q, page)`            | 搜索入口：缓存 / 渲染 / URL 同步  |
+| `runSearch(q, page)`            | 搜索入口：立刻同步 URL，缓存 / 渲染 |
 | `openAid(id)`                   | 点搜索结果进入阅读                |
-| `closeSearch(opts)`             | 关闭面板，恢复滚动位置与 URL      |
-| `readSearchState()`             | 从 `?q=&p=` 读初始搜索状态        |
+| `closeSearch(opts)`             | 关闭面板，恢复滚动位置与阅读/首页 URL |
 | `tryImageHosts(load)`           | 图片域名轮换，成功后记住域名      |
 | `loadImageWithHosts(aid, name)` | 阅读用：取 `<img>`                |
 | `loadImageBlob(aid, name, sig)` | 导出用：取原始字节                |
@@ -439,7 +445,7 @@ const KEEP_AHEAD = 7;
 2. **镜像域名写死**：失效需要手动更新 `API_HOSTS` / `IMAGE_HOSTS`。
 3. **`scramble_id` 是近似值**：无法从浏览器读取真实值，旧作品按 `220980` 处理；如果 JM 调整规则，图片会还原错误。
 4. **强依赖 CORS**：API 和图片 CDN 都必须允许跨域；新域名不支持 CORS 时页面无法工作。
-5. **无持久化**：刷新后输入、视图、分流记忆全部重置（图片/API 域名只记在内存）。
+5. **只恢复阅读/搜索目标**：刷新按 URL 恢复作品 ID 或搜索词/页；视图、滚动位置、输入草稿以及图片/API 域名记忆全部重置（域名只记在内存）。
 6. **导出要重新下载**：不复用阅读缓存（会被淘汰掉），长章节要走一遍完整流量。
 7. **打乱的页导出必然二次有损**：只能还原后重编码，未打乱的页才能原样输出。
 8. **PDF 不承诺打印质量**：800px 宽的图铺满 A4 只有 97 DPI，源图就那么大。
@@ -503,8 +509,23 @@ APP_TOKEN_SECRET = "185Hcomic3PAPP7R"
 | 用例              | 预期                                 |
 | ----------------- | ------------------------------------ |
 | `1224005`         | 31 页；第 1 页切片 14，正常还原      |
-| `/comic/1224005`  | 地址保持，输入框 `1224005`，开始加载 |
 | `10000`           | 25 页；旧作品不还原，直接显示原图    |
+| `/comic/1224005`  | 地址保持，输入框 `1224005`，开始加载 |
+| `/comic/1224005/` | 地址规范化为 `/comic/1224005`         |
+| `/comic/#1224005` / `/comic/?id=1224005` | 地址规范化为 `/comic/1224005`，开始加载 |
+| `/comic/?id=abc` / `/comic/?q=` | 地址规范化为 `/comic/`，不发起请求 |
+| 首页手输 `1224005` | 地址立刻变 `/comic/1224005`，刷新仍加载同一本 |
+| `/comic/1224005` 手输 `10000` | 地址变 `/comic/10000`，刷新不回旧书 |
+| 输入 `mana`       | 立刻 `?q=mana`；面板显示「共 264 条」，每页 40 条，可翻页 |
+| 搜索翻到第 2 页   | 地址变 `/comic/?q=mana&p=2`；回第 1 页去掉 `p` |
+| 点击搜索结果      | 地址变 `/comic/<id>`，输入框变 ID，开始加载 |
+| `?q=mana&p=2`     | 直接打开第 2 页结果，上一页可点      |
+| `?q=mana&p=99`    | 实际回退到末页并修正 URL             |
+| 搜索后关闭        | 回到 `/comic/`（或进入搜索前的 `/comic/<id>`） |
+| 搜索中 / 搜索失败 | URL 保留 `?q=&p=`，刷新可重试        |
+| 阅读加载失败      | URL 保留 `/comic/<id>`，重试针对同一本 |
+| 空输入 / 切视图 / 翻页 / 导出 | URL 不变                 |
+| 全程操作          | `history.length` 不增长（全是 replaceState） |
 | `1479098` 第 3 页 | 960×746 横图，切片 8，正常还原       |
 | 连续滚动到底      | 页码到 `31 / 31`，无失败请求         |
 | 滚动回顶部        | 页码回 `1 / 31`，被淘汰的页重新加载  |
@@ -513,10 +534,6 @@ APP_TOKEN_SECRET = "185Hcomic3PAPP7R"
 | 屏蔽首个 API 域名 | 自动切到下一个域名，仍能取到页数     |
 | 屏蔽首个图片域名  | 自动切到下一个域名，图片仍能加载     |
 | 输入非法 ID       | 不发起请求，输入框保持焦点           |
-| 输入 `mana`       | 面板显示「共 264 条」，每页 40 条，可翻页 |
-| 点击搜索结果      | 地址变 `/comic/<id>`，输入框变 ID，开始加载 |
-| `?q=mana&p=2`     | 直接打开第 2 页结果，上一页可点      |
-| 搜索后关闭        | 回到 `/comic/`（或进入搜索前的 `/comic/<id>`） |
 | 搜索无结果        | 提示「没有找到」，不报错也不显示翻页 |
 | 搜索输入法回车    | 组合输入期间不触发搜索               |
 | 屏蔽全部 API 域名 | 读区出现失败卡片，重试可用，页码显示「加载失败」 |
@@ -537,4 +554,4 @@ APP_TOKEN_SECRET = "185Hcomic3PAPP7R"
 - 这是第三方阅读器，内容来自外部站点；请自行确认使用场景与当地法规。
 - `APP_TOKEN_SECRET` 是客户端公开常量，不是服务端密钥；不要把它当成安全边界。
 - 页面不收集、不上传任何用户数据；所有请求直接发往 JM 的 API 和 CDN。
-- 没有持久化，不会在本地留下阅读记录。
+- 不使用 localStorage / Cookie，不会在本地留下阅读记录；刷新只按 URL 恢复当前作品或搜索状态。

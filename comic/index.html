@@ -1659,24 +1659,19 @@
       if (exportController) exportController.abort();
     });
 
-    async function start(fromSearch) {
+    async function start() {
       const text = String(aidInput.value || "").trim();
-      const m = text.match(/\/photos\/(\d+)/i) || text.match(/^(\d+)$/) || text.match(/(\d{2,})/);
-      if (!m) {
+      const aid = parseAid(text);
+      if (!aid) {
         aidInput.focus();
         return;
       }
-      const aid = parseInt(m[1], 10);
       const seq = ++state.seq;
       state.mode = viewSelect.value;
 
       clearAll();
       state.aid = aid;
-      // 从搜索结果进入时，地址栏直接变成 /comic/<id>，刷新/分享都指向这本
-      if (fromSearch) {
-        try { history.replaceState(null, "", "/comic/" + aid); } catch (e) { }
-      }
-      syncUrl(aid);
+      syncUrl({ view: "read", aid });
       setPageInfo(0, 0);
       pageInfo.textContent = "加载中…";
 
@@ -1743,10 +1738,8 @@
         runSearch(raw, 1);
         return;
       }
-      const wasSearch = searchViewOpen();
-      if (wasSearch) closeSearch({ restoreUrl: false });
-      clearAutoParam();
-      start(wasSearch);
+      if (searchViewOpen()) closeSearch({ restoreUrl: false });
+      start();
     });
 
     // 视图切换：连续滚动 / 单页
@@ -1786,50 +1779,63 @@
 
     reader.addEventListener("scroll", schedulePageUpdate, { passive: true });
 
-    /* ================= URL 直达 ================= */
-    // 支持三种入口：
-    //   /comic/1224005     根目录 404.html 取回本页并写入，地址栏保持原样
-    //   /comic/#1224005    纯前端 hash
-    //   /comic/?id=1224005
-    function readAutoId() {
-      const p = location.pathname.match(/^\/comic\/(\d+)\/?$/);
-      if (p) return p[1];
-      let raw = location.hash ? location.hash.slice(1) : "";
-      if (!raw) raw = new URLSearchParams(location.search).get("id") || "";
-      try { raw = decodeURIComponent(raw); } catch (e) { }
-      return raw.trim();
+    /* ================= URL 同步 ================= */
+    // 规范形态只有三种：
+    //   /comic/                     空白首页
+    //   /comic/<id>                 阅读（根目录 404.html 取回本页并写入）
+    //   /comic/?q=<词>[&p=n]        搜索，第 2 页起带 p
+    // 旧入口 /comic/<id>/、/comic/#<id>、/comic/?id=<id> 解析后立刻规范化。
+    const SITE_BASE = "/comic/";
+
+    // 输入框 / URL 入口统一的 ID 提取：详情页链接、纯数字，或含 2 位以上数字的文本
+    function parseAid(raw) {
+      const text = String(raw || "").trim();
+      if (!text) return 0;
+      const m =
+        text.match(/\/(?:photos|album)\/(\d+)/i) ||
+        text.match(/^(\d+)$/) ||
+        text.match(/(\d{2,})/);
+      return m ? parseInt(m[1], 10) : 0;
     }
 
-    function autoStartFromUrl(force) {
-      const raw = readAutoId();
-      if (!raw) return;
-      const m = raw.match(/^(\d+)$/) || raw.match(/(\d{2,})/);
-      if (!m) return;
-      const aid = parseInt(m[1], 10);
-      aidInput.value = m[1];
-      if (!force && state.aid === aid) return;
-      start();
-    }
-
-    // 已经在 /comic/<id> 深链里时，手动读别的 ID 就同步地址栏，刷新不会回到旧 ID
-    function syncUrl(aid) {
-      const p = location.pathname.match(/^\/comic\/(\d+)\/?$/);
-      if (!p || p[1] === String(aid)) return;
-      try { history.replaceState(null, "", "/comic/" + aid); } catch (e) { }
-    }
-
-    // 手动点「阅读」时清掉 hash / ?id= / ?q= 入口参数，避免刷新又被旧状态拉回去
-    function clearAutoParam() {
+    // 地址栏 → 状态：?q= 优先，其次路径 ID、hash、?id=
+    function parseUrlState() {
       const sp = new URLSearchParams(location.search);
-      if (!location.hash && !sp.has("id") && !sp.has("q")) return;
-      try {
-        const url = new URL(location.href);
-        url.hash = "";
-        url.searchParams.delete("id");
-        url.searchParams.delete("q");
-        url.searchParams.delete("p");
-        history.replaceState(null, "", url.pathname + url.search);
-      } catch (e) { }
+      const q = (sp.get("q") || "").trim();
+      if (q) {
+        const page = Math.max(1, parseInt(sp.get("p") || "1", 10) || 1);
+        return { view: "search", q, page };
+      }
+
+      const p = location.pathname.match(/^\/comic\/(\d+)\/?$/);
+      if (p) return { view: "read", aid: parseInt(p[1], 10) };
+
+      let raw = location.hash ? location.hash.slice(1) : "";
+      if (!raw) raw = sp.get("id") || "";
+      if (!raw) return null;
+      try { raw = decodeURIComponent(raw); } catch (e) { }
+      const aid = parseAid(raw);
+      return aid ? { view: "read", aid } : null;
+    }
+
+    function canonicalUrl(target) {
+      if (!target) return SITE_BASE;
+      if (target.view === "search") {
+        return (
+          SITE_BASE +
+          "?q=" +
+          encodeURIComponent(target.q) +
+          (target.page > 1 ? "&p=" + target.page : "")
+        );
+      }
+      return SITE_BASE + target.aid;
+    }
+
+    // 所有 URL 写入唯一出口：始终 replaceState，目标相同则跳过
+    function syncUrl(target) {
+      const next = canonicalUrl(target);
+      if (location.pathname + location.search + location.hash === next) return;
+      try { history.replaceState(null, "", next); } catch (e) { }
     }
 
     /* ================= 搜索（按漫画名） ================= */
@@ -1841,14 +1847,6 @@
     }
 
     // /comic/?q=mana&p=2
-    function readSearchState() {
-      const sp = new URLSearchParams(location.search);
-      const q = (sp.get("q") || "").trim();
-      if (!q) return null;
-      const page = Math.max(1, parseInt(sp.get("p") || "1", 10) || 1);
-      return { q, page };
-    }
-
     function openSearchView() {
       if (!searchViewOpen()) {
         state.search.scrollTop = reader.scrollTop;
@@ -1868,21 +1866,12 @@
         reader.scrollTop = top;
       });
       if (o.restoreUrl !== false) {
-        try {
-          history.replaceState(null, "", state.aid ? "/comic/" + state.aid : "/comic/");
-        } catch (e) { }
+        syncUrl(state.aid ? { view: "read", aid: state.aid } : null);
       }
       if (document.body.classList.contains("view-error")) pageInfo.textContent = "加载失败";
       else if (state.images) setPageInfo(state.cur, state.images.length);
       else setPageInfo(0, 0);
       updateFooter();
-    }
-
-    function syncSearchUrl(q, page) {
-      try {
-        const qs = "?q=" + encodeURIComponent(q) + (page > 1 ? "&p=" + page : "");
-        history.replaceState(null, "", "/comic/" + qs);
-      } catch (e) { }
     }
 
     function searchComics(q, page) {
@@ -1983,13 +1972,14 @@
       page = Math.max(1, parseInt(page, 10) || 1);
       state.search.q = q;
       state.search.page = page;
+      syncUrl({ view: "search", q, page });
       openSearchView();
       searchTitle.textContent = "「" + q + "」搜索中…";
       searchPager.classList.remove("show");
       setSearchMessage("搜索中…");
       const seq = ++state.search.seq;
 
-      // 界面每页 50 条，接口每页 80 条：算出需要哪几页再用全局下标切片
+      // 界面每页 40 条，接口每页 80 条：算出需要哪几页再用全局下标切片
       const start = (page - 1) * SEARCH_PAGE_SIZE;
       const end = start + SEARCH_PAGE_SIZE;
       const firstApi = Math.floor(start / SEARCH_API_PAGE_SIZE) + 1;
@@ -2036,13 +2026,12 @@
       state.search.total = total;
       state.search.items = items;
       renderSearchResults(q, { total, items }, page);
-      syncSearchUrl(q, page);
     }
 
     function openAid(aidText) {
       aidInput.value = aidText;
       closeSearch({ restoreUrl: false });
-      start(true);
+      start();
     }
 
     searchPrev.addEventListener("click", () => {
@@ -2057,15 +2046,41 @@
       if (e.key === "Escape" && searchViewOpen()) closeSearch();
     });
 
-    const initialSearch = readSearchState();
-    if (initialSearch) {
-      aidInput.value = initialSearch.q;
-      runSearch(initialSearch.q, initialSearch.page);
+    const initialUrl = parseUrlState();
+    if (initialUrl && initialUrl.view === "search") {
+      aidInput.value = initialUrl.q;
+      runSearch(initialUrl.q, initialUrl.page);
+    } else if (initialUrl) {
+      aidInput.value = String(initialUrl.aid);
+      start();
     } else {
-      autoStartFromUrl(true);
+      syncUrl(null); // 清掉无效 / 多余参数，回到 /comic/
     }
+
+    // 兼容旧 hash 入口：/comic/#<id> 解析后同样规范化为 /comic/<id>
     window.addEventListener("hashchange", () => {
-      if (!searchViewOpen()) autoStartFromUrl(false);
+      if (searchViewOpen()) {
+        if (location.hash) syncUrl({ view: "search", q: state.search.q, page: state.search.page });
+        return;
+      }
+      const p = location.pathname.match(/^\/comic\/(\d+)\/?$/);
+      if (p) {
+        if (location.hash) syncUrl({ view: "read", aid: parseInt(p[1], 10) });
+        return;
+      }
+      let raw = location.hash ? location.hash.slice(1) : "";
+      try { raw = decodeURIComponent(raw); } catch (e) { }
+      const aid = parseAid(raw);
+      if (!aid) {
+        if (location.hash) syncUrl(state.aid ? { view: "read", aid: state.aid } : null);
+        return;
+      }
+      if (state.aid === aid) {
+        if (location.hash) syncUrl({ view: "read", aid });
+        return;
+      }
+      aidInput.value = String(aid);
+      start();
     });
   </script>
 </body>
